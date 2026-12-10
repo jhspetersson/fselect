@@ -425,7 +425,7 @@ fn long_alias_chains_evaluate_like_their_expansion() {
     let started = std::time::Instant::now();
     let declared_first = fselect(&format!("select {forward} from {root} where size = 11"));
     let declared_last = fselect(&format!("select {backward} from {root} where size = 11"));
-    let filtered = fselect(&format!("select name, {forward}, -a30 as neg, a30 + 1 from {root} where a30 > 1073741824 and neg < 0"));
+    let filtered = fselect(&format!("select name, {forward}, -a30 as neg, a30 + 1 from {root} where is_file and a30 > 1073741824 and neg < 0"));
     let ordered = fselect(&format!("select name, {forward} from {root} where is_file order by a30 desc, path"));
     let elapsed = started.elapsed();
     let _ = fs::remove_dir_all(&dir);

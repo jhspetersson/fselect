@@ -159,9 +159,9 @@ impl Config {
             is_source: vec_of_strings![
                 ".asm", ".awk", ".bas", ".c", ".cc", ".ceylon", ".clj", ".coffee", ".cpp", ".cs", ".d",
                 ".dart", ".elm", ".erl", ".go", ".gradle", ".groovy", ".h", ".hh", ".hpp", ".java",
-                ".jl", ".js", ".jsp", ".jsx", ".kt", ".kts", ".lua", ".nim", ".pas", ".php", ".pl",
-                ".pm", ".py", ".qml", ".rb", ".rs", ".scala", ".sol", ".swift", ".tcl", ".ts", ".tsx",
-                ".vala", ".vb", ".zig"
+                ".jl", ".js", ".jsp", ".jsx", ".kt", ".kts", ".lua", ".nim", ".odin", ".pas", ".php",
+                ".pl", ".pm", ".py", ".qml", ".rb", ".rs", ".scala", ".sol", ".swift", ".tcl", ".ts",
+                ".tsx", ".vala", ".vb", ".zig"
             ],
             is_video: vec_of_strings![
                 ".3gp", ".avi", ".flv", ".m4p", ".m4v", ".mkv", ".mov", ".mp4", ".mpeg", ".mpg",

@@ -5,6 +5,7 @@
 ### Changed
 
 - Long chains of column aliases no longer take exponential time to parse and evaluate
+- `.odin` files count as source code for `is_source`
 
 ### Fixed
 

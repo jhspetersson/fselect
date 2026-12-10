@@ -412,3 +412,41 @@ fn select_aliases_can_be_reused_in_later_columns_and_in_where() {
     assert_eq!(ok(&function_name), "7\t6\n", "a declared alias wins over a function of the same name");
     assert_eq!(ok(&chained), "1\t2\t4\n0\t1\t2\n1\t2\t4\n");
 }
+
+#[test]
+fn long_alias_chains_evaluate_like_their_expansion() {
+    let dir = query_dir("fselect_it_query_alias_chain");
+    let root = dir.display();
+    let steps: Vec<String> = (0..30).map(|i| format!("a{} + a{} as a{}", i, i, i + 1)).collect();
+    let forward = format!("size as a0, {}", steps.join(", "));
+    let backward = format!("{}, size as a0", steps.iter().rev().cloned().collect::<Vec<_>>().join(", "));
+    let top = 11u64 << 30;
+
+    let started = std::time::Instant::now();
+    let declared_first = fselect(&format!("select {forward} from {root} where size = 11"));
+    let declared_last = fselect(&format!("select {backward} from {root} where size = 11"));
+    let filtered = fselect(&format!("select name, {forward}, -a30 as neg, a30 + 1 from {root} where a30 > 1073741824 and neg < 0"));
+    let ordered = fselect(&format!("select name, {forward} from {root} where is_file order by a30 desc, path"));
+    let elapsed = started.elapsed();
+    let _ = fs::remove_dir_all(&dir);
+
+    let cells = |run: &Run| -> Vec<Vec<String>> {
+        ok(run).lines().map(|line| line.split('\t').map(str::to_string).collect()).collect()
+    };
+    let first = cells(&declared_first);
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0].len(), 31);
+    assert_eq!(first[0][0], "11");
+    assert_eq!(first[0][30], top.to_string());
+    let last = cells(&declared_last);
+    assert_eq!(last[0][0], top.to_string());
+    assert_eq!(last[0][30], "11");
+    let filtered = cells(&filtered);
+    assert_eq!(filtered.len(), 1);
+    assert_eq!(filtered[0][0], "alpha.txt");
+    assert_eq!(filtered[0][32], format!("-{}", top));
+    assert_eq!(filtered[0][33], (top + 1).to_string());
+    let names: Vec<String> = cells(&ordered).into_iter().map(|row| row[0].clone()).collect();
+    assert_eq!(names, ["alpha.txt", "beta.md", "alpha.txt", "gamma.rs"]);
+    assert!(elapsed.as_secs() < 30, "took {:?}", elapsed);
+}

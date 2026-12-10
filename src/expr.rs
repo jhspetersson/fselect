@@ -21,7 +21,7 @@ pub const IS_SOCKET: &str = "is_socket";
 pub const FILE_TYPE_PROPS: [&str; 6] = [IS_FILE, IS_DIR, IS_PIPE, IS_CHAR, IS_BLOCK, IS_SOCKET];
 const LOCAL_ROOT: &str = "local_root";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
 pub struct ExprType(u8);
 
 impl ExprType {
@@ -78,9 +78,20 @@ pub struct Expr {
     pub subquery: Option<Box<Query>>,
     pub root_alias: Option<String>,
     pub alias: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reference: Option<Box<ColumnReference>>,
     pub weight: i32,
     #[serde(skip)]
     pub props: ExprProps,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ColumnReference {
+    pub name: String,
+    pub result_type: ExprType,
+    pub fields: Vec<Field>,
+    pub colorized: bool,
+    pub reads_entry: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -176,6 +187,7 @@ impl Expr {
             subquery: None,
             root_alias: None,
             alias: None,
+            reference: None,
             weight: 0,
             props: ExprProps::default(),
         }
@@ -200,6 +212,7 @@ impl Expr {
             subquery: None,
             root_alias: None,
             alias: None,
+            reference: None,
             weight: left_weight + right_weight,
             props,
         }
@@ -300,6 +313,7 @@ impl Expr {
             subquery: None,
             root_alias: None,
             alias: None,
+            reference: None,
             weight: left_weight + right_weight,
             props,
         };
@@ -363,6 +377,7 @@ impl Expr {
             subquery: None,
             root_alias: None,
             alias: None,
+            reference: None,
             weight: left_weight + right_weight,
             props: ExprProps::default(),
         }
@@ -404,6 +419,7 @@ impl Expr {
             subquery: None,
             root_alias,
             alias: None,
+            reference: None,
             weight,
             props,
         }
@@ -426,6 +442,7 @@ impl Expr {
             subquery: None,
             root_alias: None,
             alias: None,
+            reference: None,
             weight,
             props: ExprProps::default(),
         }
@@ -452,6 +469,7 @@ impl Expr {
             subquery: None,
             root_alias: None,
             alias: None,
+            reference: None,
             weight: weight + left_weight,
             props: ExprProps::default(),
         }
@@ -472,6 +490,7 @@ impl Expr {
             subquery: None,
             root_alias: None,
             alias: None,
+            reference: None,
             weight: 0,
             props: ExprProps::default(),
         }
@@ -520,6 +539,7 @@ impl Expr {
             subquery: Some(Box::new(subquery)),
             root_alias: None,
             alias: None,
+            reference: None,
             weight,
             props: ExprProps::default(),
         }
@@ -568,6 +588,78 @@ impl Expr {
         for child in self.children_mut() {
             child.resolve_bare_aliases(columns, own_alias);
         }
+    }
+
+    pub const INLINE_NODE_LIMIT: usize = 64;
+    const REFERENCE_WEIGHT_LIMIT: i32 = 1 << 16;
+
+    pub fn exceeds_inline_limit(&self) -> bool {
+        self.node_count() > Self::INLINE_NODE_LIMIT
+    }
+
+    fn children_weight(&self) -> i32 {
+        self.children().fold(0i32, |total, child| total.saturating_add(child.weight))
+    }
+
+    fn node_count(&self) -> usize {
+        1 + self.children().map(Expr::node_count).sum::<usize>()
+    }
+
+    fn is_referable(&self) -> bool {
+        !self.has_aggregate_function() && !self.is_volatile() && !self.needs_row_context()
+    }
+
+    fn column_reference(column: &Expr, name: &str) -> Expr {
+        let mut fields: Vec<Field> = column.get_required_fields().into_iter().collect();
+        fields.sort_by_key(|field| field.to_string());
+        let mut expr = Expr::new();
+        expr.weight = column.weight.min(Self::REFERENCE_WEIGHT_LIMIT);
+        expr.reference = Some(Box::new(ColumnReference {
+            name: column.alias.clone().unwrap_or_else(|| name.to_string()),
+            result_type: column.result_type(),
+            fields,
+            colorized: column.contains_colorized(),
+            reads_entry: column.reads_entry(),
+        }));
+        expr
+    }
+
+    fn bare_identifier_name(&self) -> Option<&str> {
+        match self.get_prop(Self::BARE_IDENTIFIER).is_some() && self.is_literal() {
+            true => self.val.as_deref(),
+            false => None,
+        }
+    }
+
+    pub fn collect_bare_identifiers<'a>(&'a self, names: &mut Vec<&'a str>) {
+        names.extend(self.bare_identifier_name());
+        for child in self.children() {
+            child.collect_bare_identifiers(names);
+        }
+    }
+
+    pub fn settle_bare_aliases(&mut self, columns: &[Expr], own_alias: Option<&str>) {
+        if let Some(name) = self.bare_identifier_name()
+            && !own_alias.is_some_and(|own| own.eq_ignore_ascii_case(name))
+            && let Some(column) = columns
+                .iter()
+                .find(|column| column.alias.as_deref().is_some_and(|alias| alias.eq_ignore_ascii_case(name)))
+        {
+            let minus = self.minus;
+            *self = match column.exceeds_inline_limit() && column.is_referable() {
+                true => Expr::column_reference(column, name),
+                false => column.clone(),
+            };
+            if minus {
+                self.minus = !self.minus;
+            }
+            return;
+        }
+        let own_weight = self.weight.saturating_sub(self.children_weight());
+        for child in self.children_mut() {
+            child.settle_bare_aliases(columns, own_alias);
+        }
+        self.weight = own_weight.saturating_add(self.children_weight());
     }
 
     pub fn clear_bare_identifiers(&mut self) {
@@ -632,6 +724,7 @@ impl Expr {
     pub fn get_required_fields(&self) -> HashSet<Field> {
         let mut result: HashSet<Field> = self.children().flat_map(Expr::get_required_fields).collect();
         result.extend(self.field);
+        result.extend(self.reference.iter().flat_map(|reference| reference.fields.iter().copied()));
         result
     }
 
@@ -736,6 +829,9 @@ impl Expr {
         }
         if self.arithmetic_op.is_some() {
             return ExprType::NUMERIC;
+        }
+        if let Some(ref reference) = self.reference {
+            return reference.result_type;
         }
         if let Some(referenced) = self.referenced_type() {
             return referenced;
@@ -871,11 +967,15 @@ impl Expr {
 
     pub fn contains_colorized(&self) -> bool {
         self.function.is_none()
-            && (self.field.is_some_and(|field| field.is_colorized_field()) || self.children().any(Expr::contains_colorized))
+            && (self.field.is_some_and(|field| field.is_colorized_field())
+                || self.reference.as_ref().is_some_and(|reference| reference.colorized)
+                || self.children().any(Expr::contains_colorized))
     }
 
     pub fn reads_entry(&self) -> bool {
-        self.function.as_ref().is_some_and(Function::reads_entry) || self.children().any(Expr::reads_entry)
+        self.function.as_ref().is_some_and(Function::reads_entry)
+            || self.reference.as_ref().is_some_and(|reference| reference.reads_entry)
+            || self.children().any(Expr::reads_entry)
     }
 
     pub fn is_volatile(&self) -> bool {
@@ -1085,6 +1185,13 @@ impl Expr {
                 out.write_str(alias)?;
             } else {
                 write!(out, "{}", field)?;
+            }
+        }
+
+        if let Some(ref reference) = self.reference {
+            match mode {
+                Rendering::Display => out.write_str(&reference.name)?,
+                Rendering::CacheKey => write!(out, "@{}", reference.name.to_lowercase())?,
             }
         }
 

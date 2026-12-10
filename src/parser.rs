@@ -44,6 +44,7 @@ pub struct Parser<'a> {
     negation_depth: usize,
     select_aliases: Vec<Expr>,
     declared_aliases: Vec<Expr>,
+    collecting_fields: bool,
     nested: bool,
     exhausted: bool,
     top: Option<u32>,
@@ -65,6 +66,7 @@ impl <'a> Parser<'a> {
             negation_depth: 0,
             select_aliases: vec![],
             declared_aliases: vec![],
+            collecting_fields: false,
             nested: false,
             exhausted: false,
             top: None,
@@ -333,6 +335,22 @@ impl <'a> Parser<'a> {
     }
 
     fn parse_fields(&mut self) -> Result<Vec<Expr>, String> {
+        self.collecting_fields = true;
+        let fields = self.collect_fields();
+        self.collecting_fields = false;
+        let mut fields = fields?;
+
+        if fields.is_empty() {
+            return Err(String::from("Error parsing fields, no selector found"));
+        }
+
+        Self::resolve_forward_aliases(&mut fields);
+        self.declared_aliases = fields.iter().filter(|field| field.alias.is_some()).cloned().collect();
+
+        Ok(fields)
+    }
+
+    fn collect_fields(&mut self) -> Result<Vec<Expr>, String> {
         let mut fields = vec![];
 
         loop {
@@ -403,31 +421,92 @@ impl <'a> Parser<'a> {
             }
         }
 
-        if fields.is_empty() {
-            return Err(String::from("Error parsing fields, no selector found"));
-        }
-
-        Self::resolve_forward_aliases(&mut fields);
-        self.declared_aliases = fields.iter().filter(|field| field.alias.is_some()).cloned().collect();
-
         Ok(fields)
     }
 
     fn resolve_forward_aliases(fields: &mut [Expr]) {
-        let passes = fields.iter().filter(|field| field.alias.is_some()).count();
-        for _ in 0..passes {
-            let columns = Self::aliased_columns(fields);
-            for field in fields.iter_mut() {
-                let own = field.alias.clone();
-                field.resolve_bare_aliases(&columns, own.as_deref());
-                if own.is_some() {
-                    field.alias = own;
+        match Self::alias_settling_order(fields) {
+            Some(order) => {
+                for index in order {
+                    let mut field = std::mem::replace(&mut fields[index], Expr::new());
+                    let own = field.alias.clone();
+                    field.settle_bare_aliases(fields, own.as_deref());
+                    if own.is_some() {
+                        field.alias = own;
+                    }
+                    fields[index] = field;
+                }
+            }
+            None => {
+                let passes = fields.iter().filter(|field| field.alias.is_some()).count();
+                for _ in 0..passes {
+                    let columns = Self::aliased_columns(fields);
+                    for field in fields.iter_mut() {
+                        let own = field.alias.clone();
+                        field.resolve_bare_aliases(&columns, own.as_deref());
+                        if own.is_some() {
+                            field.alias = own;
+                        }
+                    }
                 }
             }
         }
         for field in fields.iter_mut() {
             field.clear_bare_identifiers();
         }
+    }
+
+    fn alias_settling_order(fields: &[Expr]) -> Option<Vec<usize>> {
+        let dependencies: Vec<Vec<usize>> = fields
+            .iter()
+            .map(|field| {
+                let mut names = Vec::new();
+                field.collect_bare_identifiers(&mut names);
+                names
+                    .into_iter()
+                    .filter(|name| !field.alias.as_deref().is_some_and(|own| own.eq_ignore_ascii_case(name)))
+                    .filter_map(|name| {
+                        fields
+                            .iter()
+                            .position(|column| column.alias.as_deref().is_some_and(|alias| alias.eq_ignore_ascii_case(name)))
+                    })
+                    .collect()
+            })
+            .collect();
+
+        const PENDING: u8 = 0;
+        const OPEN: u8 = 1;
+        const SETTLED: u8 = 2;
+        let mut state = vec![PENDING; fields.len()];
+        let mut order = Vec::with_capacity(fields.len());
+        for start in 0..fields.len() {
+            if state[start] != PENDING {
+                continue;
+            }
+            state[start] = OPEN;
+            let mut stack = vec![(start, 0usize)];
+            while let Some(&(index, next)) = stack.last() {
+                match dependencies[index].get(next) {
+                    Some(&dependency) => {
+                        stack.last_mut()?.1 += 1;
+                        match state[dependency] {
+                            PENDING => {
+                                state[dependency] = OPEN;
+                                stack.push((dependency, 0));
+                            }
+                            OPEN => return None,
+                            _ => {}
+                        }
+                    }
+                    None => {
+                        state[index] = SETTLED;
+                        order.push(index);
+                        stack.pop();
+                    }
+                }
+            }
+        }
+        Some(order)
     }
 
     fn parse_roots(&mut self) -> Result<Vec<Root>, String> {
@@ -1457,7 +1536,10 @@ impl <'a> Parser<'a> {
                 if let Some(aliased) = Self::find_alias(&self.declared_aliases, s)
                     && !self.call_follows()
                 {
-                    let mut expr = aliased;
+                    let mut expr = match self.collecting_fields && aliased.exceeds_inline_limit() {
+                        true => Expr::bare_identifier(s.to_string()),
+                        false => aliased,
+                    };
                     if minus {
                         expr.minus = !expr.minus;
                     }
@@ -5725,5 +5807,67 @@ expected {:?}, got {:?}", query, expected, err);
         let right = query.expr.unwrap().right.unwrap();
         assert_eq!(right.function, None);
         assert_eq!(right.val.as_deref(), Some("year"));
+    }
+
+    fn doubling_steps(count: usize) -> Vec<String> {
+        (0..count).map(|i| format!("a{} + a{} as a{}", i, i, i + 1)).collect()
+    }
+
+    #[test]
+    fn long_alias_chains_refer_to_large_columns_instead_of_copying_them() {
+        let steps = doubling_steps(40);
+        let declared_first = format!("select size as a0, {} from /test", steps.join(", "));
+        let declared_last = format!(
+            "select {}, size as a0 from /test",
+            steps.iter().rev().cloned().collect::<Vec<_>>().join(", ")
+        );
+
+        let cases: [(String, fn(usize) -> usize); 2] = [(declared_first, |step| step), (declared_last, |step| 40 - step)];
+        for (sql, position) in cases {
+            let query = parse_query(&sql).unwrap();
+            assert_eq!(query.fields.len(), 41);
+            for field in &query.fields {
+                assert!(format!("{:?}", field).len() < 200_000, "{} is copied in full", field.alias.as_deref().unwrap());
+            }
+
+            let small = &query.fields[position(2)];
+            assert_eq!(small.alias.as_deref(), Some("a2"));
+            assert_eq!(small.left.as_ref().unwrap().left.as_ref().unwrap().field, Some(Field::Size));
+
+            let large = &query.fields[position(7)];
+            assert_eq!(large.alias.as_deref(), Some("a7"));
+            let reference = large.left.as_ref().unwrap().reference.as_ref().expect("a6 is referenced");
+            assert_eq!(reference.name, "a6");
+            assert_eq!(large.result_type(), crate::expr::ExprType::NUMERIC);
+            assert_eq!(large.left.as_ref().unwrap().result_type(), crate::expr::ExprType::NUMERIC);
+            assert!(large.get_required_fields().contains(&Field::Size));
+            assert_ne!(large.cache_key(), query.fields[position(8)].cache_key());
+        }
+    }
+
+    #[test]
+    fn references_to_large_columns_survive_in_other_clauses() {
+        let sql = format!(
+            "select size as a0, {} from /test where a9 > 5 order by a9 desc",
+            doubling_steps(9).join(", ")
+        );
+        let query = parse_query(&sql).unwrap();
+        let condition = query.expr.unwrap();
+        let filtered = condition.left.unwrap();
+        assert!(format!("{:?}", filtered).len() < 200_000);
+        assert!(filtered.get_required_fields().contains(&Field::Size));
+        assert_eq!(filtered.result_type(), crate::expr::ExprType::NUMERIC);
+        assert_eq!(query.ordering_fields.len(), 1);
+    }
+
+    #[test]
+    fn aggregates_and_circular_aliases_are_still_expanded_in_place() {
+        let sql = format!("select count(*) as a0, {} from /test", doubling_steps(8).join(", "));
+        let query = parse_query(&sql).unwrap();
+        assert!(query.fields[8].has_aggregate_function());
+        assert!(query.fields[8].left.as_ref().unwrap().reference.is_none());
+
+        let circular = parse_query("select b + 1 as a, a + 1 as b from /test").unwrap();
+        assert_eq!(circular.fields.len(), 2);
     }
 }

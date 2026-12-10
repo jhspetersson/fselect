@@ -2359,6 +2359,19 @@ impl<'a> Searcher<'a> {
         row: &mut Row,
         column_expr: &Expr,
     ) -> Result<Variant, SearchError> {
+        if let Some(ref reference) = column_expr.reference {
+            let query = self.query;
+            let referenced = query
+                .fields
+                .iter()
+                .find(|column| column.alias.as_deref().is_some_and(|alias| alias.eq_ignore_ascii_case(&reference.name)));
+            let value = match referenced {
+                Some(column) => self.get_column_expr_value(row, column)?,
+                None => Variant::empty(VariantType::String),
+            };
+            return Ok(apply_minus(column_expr, value));
+        }
+
         let cache_key = column_expr.cache_key();
 
         let mut context_field: Option<String> = None;

@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Long chains of column aliases no longer take exponential time to parse and evaluate
 
 ### Fixed
 

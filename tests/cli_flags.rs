@@ -200,8 +200,10 @@ fn crlf_flag_and_config_key_switch_the_row_terminator() {
     std::fs::create_dir_all(tmp.join("data")).unwrap();
     std::fs::write(tmp.join("data").join("a.txt"), "x").unwrap();
     std::fs::write(tmp.join("crlf.toml"), "line_ending = \"crlf\"\n").unwrap();
+    std::fs::write(tmp.join("plain.toml"), "no_color = true\n").unwrap();
     let root = tmp.join("data").display().to_string();
     let config = tmp.join("crlf.toml").display().to_string();
+    let plain = tmp.join("plain.toml").display().to_string();
 
     let tabs = format!("select name, size from {root}");
     let lines = format!("select name, size from {root} into lines");
@@ -216,6 +218,9 @@ fn crlf_flag_and_config_key_switch_the_row_terminator() {
     let crlf_csv = fselect(&["--nocolor", "--crlf", &csv]);
     let crlf_json = fselect(&["--nocolor", "--crlf", &json]);
     let crlf_nested = fselect(&["--nocolor", "--crlf", &nested]);
+    let crlf_before_config = fselect(&["--nocolor", "--crlf", "--config", &plain, &tabs]);
+    let crlf_after_config = fselect(&["--nocolor", "--config", &plain, "--crlf", &tabs]);
+    let plain_config = fselect(&["--nocolor", "--config", &plain, &tabs]);
     let _ = std::fs::remove_dir_all(&tmp);
 
     assert_eq!(default_tabs.1, "a.txt\t1\n");
@@ -225,4 +230,7 @@ fn crlf_flag_and_config_key_switch_the_row_terminator() {
     assert_eq!(crlf_csv.1, "a.txt,1\r\n");
     assert_eq!(crlf_json.1, "[{\"name\":\"a.txt\"}]");
     assert_eq!(crlf_nested.1, "a.txt\r\n");
+    assert_eq!(crlf_before_config.1, "a.txt\t1\r\n");
+    assert_eq!(crlf_after_config.1, "a.txt\t1\r\n");
+    assert_eq!(plain_config.1, "a.txt\t1\n");
 }

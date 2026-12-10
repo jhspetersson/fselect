@@ -82,6 +82,9 @@ fn main() -> ExitCode {
 
     #[allow(unused_mut)]
     let mut interactive = false;
+    let mut crlf = false;
+    let mut everything = false;
+    let mut plocate = false;
 
     loop {
         // Flags are matched exactly: a quoted query is a single argument and may
@@ -127,11 +130,11 @@ fn main() -> ExitCode {
         } else if matches!(first_arg.as_str(), "--us-date" | "--us-dates") {
             set_us_dates(true);
         } else if first_arg == "--crlf" {
-            config.line_ending = Some(String::from("crlf"));
+            crlf = true;
         } else if first_arg == "--everything" {
-            config.everything = Some(true);
+            everything = true;
         } else if first_arg == "--plocate" {
-            config.plocate = Some(true);
+            plocate = true;
         } else {
             break;
         }
@@ -150,7 +153,17 @@ fn main() -> ExitCode {
 
         first_arg = args[0].to_ascii_lowercase();
     }
-    
+
+    if crlf {
+        config.line_ending = Some(String::from("crlf"));
+    }
+    if everything {
+        config.everything = Some(true);
+    }
+    if plocate {
+        config.plocate = Some(true);
+    }
+
     // Error messages go to stderr; color them only when stderr is actually a
     // terminal, or redirected/piped error output leaks escape codes.
     set_use_colors(!no_color && stderr().is_terminal());

@@ -154,7 +154,7 @@ impl Config {
             ],
             is_image: vec_of_strings![
                 ".bmp", ".exr", ".gif", ".heic", ".jpeg", ".jpg", ".jxl", ".png", ".psb", ".psd",
-                ".svg", ".tga", ".tiff", ".webp"
+                ".svg", ".tga", ".tif", ".tiff", ".webp"
             ],
             is_source: vec_of_strings![
                 ".asm", ".awk", ".bas", ".c", ".cc", ".ceylon", ".clj", ".coffee", ".cpp", ".cs", ".d",

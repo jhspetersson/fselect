@@ -9,9 +9,9 @@ use crate::util::Dimensions;
 pub struct ImageDimensionsExtractor;
 
 impl ImageDimensionsExtractor {
-    const EXTENSIONS: [&'static str; 13] = [
-        "bmp", "gif", "heic", "heif", "jpeg", "jpg", "jxl", "png", "psb", "psd", "tga", "tiff",
-        "webp",
+    const EXTENSIONS: [&'static str; 15] = [
+        "bmp", "exr", "gif", "heic", "heif", "jpeg", "jpg", "jxl", "png", "psb", "psd", "tga", "tif",
+        "tiff", "webp",
     ];
 }
 
@@ -88,5 +88,46 @@ mod test {
     #[test]
     pub fn test_webp() -> Result<(), Box<dyn Error>> {
         do_test_success("webp", 144, 144)
+    }
+
+    fn read_temp(name: &str, bytes: &[u8]) -> Option<Dimensions> {
+        let tmp = std::env::temp_dir().join(name);
+        std::fs::write(&tmp, bytes).unwrap();
+        let result = crate::util::dimensions::get_dimensions(&tmp);
+        let _ = std::fs::remove_file(&tmp);
+        result
+    }
+
+    #[test]
+    fn short_tiff_extension_is_read_like_the_long_one() {
+        let path = std::env::var("CARGO_MANIFEST_DIR").unwrap() + "/resources/test/image/rust-logo-blk.tiff";
+        let bytes = std::fs::read(path).unwrap();
+        let expected = Some(Dimensions { width: 144, height: 144 });
+        assert_eq!(read_temp("fselect_test_short_ext.tif", &bytes), expected);
+        assert_eq!(read_temp("fselect_test_short_ext_upper.TIF", &bytes), expected);
+    }
+
+    #[test]
+    fn exr_dimensions_come_from_the_data_window() {
+        fn attribute(name: &str, kind: &str, value: &[u8]) -> Vec<u8> {
+            let mut bytes = Vec::new();
+            bytes.extend_from_slice(name.as_bytes());
+            bytes.push(0);
+            bytes.extend_from_slice(kind.as_bytes());
+            bytes.push(0);
+            bytes.extend_from_slice(&(value.len() as u32).to_le_bytes());
+            bytes.extend_from_slice(value);
+            bytes
+        }
+        let window: Vec<u8> = [0i32, 0, 2, 1].iter().flat_map(|v| v.to_le_bytes()).collect();
+        let mut exr = vec![0x76, 0x2f, 0x31, 0x01, 2, 0, 0, 0];
+        exr.extend(attribute("compression", "compression", &[0]));
+        exr.extend(attribute("dataWindow", "box2i", &window));
+        exr.extend(attribute("displayWindow", "box2i", &window));
+        exr.push(0);
+        assert_eq!(
+            read_temp("fselect_test_dimensions.exr", &exr),
+            Some(Dimensions { width: 3, height: 2 })
+        );
     }
 }

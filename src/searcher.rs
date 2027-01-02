@@ -415,6 +415,14 @@ fn external_index_depth(path: &Path, root_prefix: &str) -> Option<u32> {
     Some(rel.matches(std::path::MAIN_SEPARATOR).count() as u32 + 1)
 }
 
+#[cfg(any(test, all(windows, feature = "everything"), all(unix, feature = "plocate")))]
+fn sort_index_parents<T>(parents: &mut [(PathBuf, T)], mode: TraversalMode) {
+    match mode {
+        Bfs => parents.sort_by_cached_key(|(path, _)| (path.components().count(), path.clone())),
+        Dfs => parents.sort_by(|(a, _), (b, _)| a.cmp(b)),
+    }
+}
+
 impl<'a> Searcher<'a> {
     pub fn new(
         query: &'a Query,
@@ -1627,7 +1635,13 @@ impl<'a> Searcher<'a> {
             }
         }
 
-        for (parent, names) in by_parent {
+        let mut ordered: Vec<(PathBuf, HashSet<OsString>)> = by_parent.into_iter().collect();
+        sort_index_parents(&mut ordered, self.current_traversal_mode);
+
+        for (parent, names) in ordered {
+            if self.limit_reached() {
+                return Ok(());
+            }
             match fs::read_dir(&parent) {
                 Ok(entries) => {
                     for entry in entries.flatten() {
@@ -3914,6 +3928,27 @@ mod tests {
 
         let value = result.expect("a declared alias without a row is not an error");
         assert_eq!(value.to_string(), "");
+    }
+
+    #[test]
+    fn test_sort_index_parents_follows_traversal_mode() {
+        let parents = || -> Vec<(PathBuf, ())> {
+            ["r/b/x", "r/c", "r", "r/b", "r/a/y/z", "r/a"]
+                .iter()
+                .map(|p| (PathBuf::from(p), ()))
+                .collect()
+        };
+        let names = |sorted: &[(PathBuf, ())]| -> Vec<String> {
+            sorted.iter().map(|(p, _)| p.to_string_lossy().replace('\\', "/")).collect()
+        };
+
+        let mut bfs = parents();
+        sort_index_parents(&mut bfs, Bfs);
+        assert_eq!(names(&bfs), ["r", "r/a", "r/b", "r/c", "r/b/x", "r/a/y/z"]);
+
+        let mut dfs = parents();
+        sort_index_parents(&mut dfs, Dfs);
+        assert_eq!(names(&dfs), ["r", "r/a", "r/a/y/z", "r/b", "r/b/x", "r/c"]);
     }
 
     #[cfg(unix)]

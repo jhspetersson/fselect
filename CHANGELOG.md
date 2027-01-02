@@ -11,6 +11,7 @@
 
 - `width`, `height` and `is_image` recognise `.tif` files, and `width` and `height` are read from `.exr` files
 - `--crlf`, `--everything` and `--plocate` are no longer discarded by a later `--config`
+- `--plocate` and `--everything` visit directories in the requested `bfs`/`dfs` order instead of a random one ([#189](https://github.com/jhspetersson/fselect/issues/189))
 
 ## [0.10.5] - 2026-11-28
 

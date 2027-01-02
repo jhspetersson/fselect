@@ -61,6 +61,7 @@ pub use self::datetime::naive_seconds;
 pub use self::datetime::parse_datetime;
 pub use self::datetime::set_us_dates;
 pub use self::datetime::system_time_to_naive_local;
+#[cfg(not(unix))]
 pub use self::datetime::system_time_to_unix;
 pub use self::datetime::timestamp_seconds;
 pub use self::datetime::to_local_datetime;
@@ -546,6 +547,7 @@ pub fn format_filesize(size: u64, modifier: &str) -> Result<String, String> {
     Ok(result)
 }
 
+#[cfg(any(unix, windows, test))]
 pub fn xattr_text(bytes: Vec<u8>) -> String {
     match String::from_utf8(bytes) {
         Ok(text) => text,
@@ -960,7 +962,7 @@ fn compute_content_stats(bytes: &[u8]) -> ContentStats {
         // the body instead, matching the standalone line-count byte scan.
         line_count: match is_text {
             true => count_lines(&text),
-            false => bytecount::count(body, b'\n'),
+            false => memchr::memchr_iter(b'\n', body).count(),
         },
         line_ending: detect_line_ending(&text),
         is_text,

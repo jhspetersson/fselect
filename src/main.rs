@@ -8,7 +8,9 @@ extern crate uzers;
 #[cfg(unix)]
 extern crate xattr;
 
-use std::{env, fs};
+use std::env;
+#[cfg(feature = "interactive")]
+use std::fs;
 use std::io::{stderr, stdout, IsTerminal};
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -31,8 +33,12 @@ use crate::output::OutputFormat;
 use crate::parser::Parser;
 use crate::query::RootOptions;
 use crate::searcher::Searcher;
-use crate::util::{set_us_dates, str_to_bool};
-use crate::util::error::{error_message, get_no_errors, set_no_errors, set_use_colors};
+use crate::util::set_us_dates;
+#[cfg(feature = "interactive")]
+use crate::util::str_to_bool;
+use crate::util::error::{error_message, set_no_errors, set_use_colors};
+#[cfg(feature = "interactive")]
+use crate::util::error::get_no_errors;
 
 mod config;
 mod expr;
@@ -172,6 +178,7 @@ fn main() -> ExitCode {
         set_us_dates(true);
     }
 
+    #[cfg(feature = "interactive")]
     let mut exit_value = None::<u8>;
 
     #[cfg(feature = "interactive")]
@@ -269,9 +276,7 @@ fn main() -> ExitCode {
     }
 
     #[cfg(not(feature = "interactive"))]
-    {
-        exit_value = Some(exec_search(args, &mut config, &default_config, no_color));
-    }
+    let exit_value = Some(exec_search(args, &mut config, &default_config, no_color));
 
     config.save();
 

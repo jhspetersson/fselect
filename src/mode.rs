@@ -24,6 +24,7 @@ pub fn get_mode(meta: &Metadata) -> String {
     }
 }
 
+#[cfg(any(unix, windows, test))]
 pub fn format_mode(mode: u32) -> String {
     #[cfg(unix)]
     {

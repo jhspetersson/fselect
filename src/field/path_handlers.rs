@@ -85,6 +85,7 @@ fn canonical_dir(dir: &Path) -> Result<PathBuf, String> {
     })
 }
 
+#[cfg(any(test, feature = "interactive"))]
 pub fn forget_canonical_dir() {
     CANONICAL_DIR.with(|cache| cache.borrow_mut().take());
 }

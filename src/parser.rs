@@ -1,5 +1,6 @@
 //! Handles the parsing of the query string
 
+#[cfg(feature = "interactive")]
 use std::path::PathBuf;
 use std::str::FromStr;
 

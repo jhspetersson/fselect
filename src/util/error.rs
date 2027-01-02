@@ -83,6 +83,7 @@ impl From<io::Error> for SearchError {
 static NO_ERRORS: Mutex<bool> = Mutex::new(false);
 static USE_COLORS: Mutex<bool> = Mutex::new(false);
 
+#[cfg(feature = "interactive")]
 pub fn get_no_errors() -> bool {
     *NO_ERRORS.lock().unwrap()
 }
